@@ -7,7 +7,7 @@ class TaskAssignment(BaseModel):
     """A recommended team member assignment for a task."""
 
     task_title: str
-    recommended_assignee: str
+    recommended_assignee: str | None
     reason: str
 
 

@@ -69,12 +69,15 @@ def test_assignment_covers_all_tasks() -> None:
 
 @pytest.mark.integration
 def test_assignment_only_uses_real_team_members() -> None:
-    """Protect against the model inventing an assignee outside the provided roster."""
+    """Protect against invented assignees while permitting explicit unassigned tasks."""
     tasks = sample_tasks()
     result = run_assignment_agent(tasks, SAMPLE_TEAM)
     team_names = {member.name for member in SAMPLE_TEAM}
 
-    assert all(item.recommended_assignee in team_names for item in result.assignments)
+    assert all(
+        item.recommended_assignee is None or item.recommended_assignee in team_names
+        for item in result.assignments
+    )
 
 
 def test_assignment_raises_on_hallucinated_assignee() -> None:
@@ -101,6 +104,39 @@ def test_assignment_raises_on_incomplete_coverage() -> None:
             run_assignment_agent(tasks, SAMPLE_TEAM)
 
 
+def test_assignment_maps_unassigned_to_none() -> None:
+    """Protect sentinel normalization and per-call schema choices from regressions."""
+    tasks = sample_tasks()
+    response = mocked_response(tasks, assignee="UNASSIGNED")
+
+    with patch(
+        "app.agents.assignment.chat", return_value=response
+    ) as mocked_chat:
+        result = run_assignment_agent(tasks, SAMPLE_TEAM)
+
+    assert all(item.recommended_assignee is None for item in result.assignments)
+    schema = mocked_chat.call_args.kwargs["format"]
+    assignment_schema = schema["$defs"]["LLMTaskAssignment"]["properties"]
+    assert assignment_schema["task_title"]["enum"] == [
+        task.title for task in tasks
+    ]
+    assert assignment_schema["recommended_assignee"]["enum"] == [
+        member.name for member in SAMPLE_TEAM
+    ] + ["UNASSIGNED"]
+
+
+def test_assignment_rejects_duplicate_roster_names() -> None:
+    """Protect per-call literal schemas from ambiguous duplicate member names."""
+    tasks = sample_tasks()
+    duplicate_roster = [SAMPLE_TEAM[0], SAMPLE_TEAM[0]]
+
+    with patch("app.agents.assignment.chat") as mocked_chat:
+        with pytest.raises(ValueError, match="duplicate names"):
+            run_assignment_agent(tasks, duplicate_roster)
+
+    mocked_chat.assert_not_called()
+
+
 @pytest.mark.integration
 def test_assignment_handles_single_person_team() -> None:
     """Protect against assignment failures when there is no choice among team members."""
@@ -116,7 +152,11 @@ def test_assignment_handles_single_person_team() -> None:
     result = run_assignment_agent(tasks, single_person_team)
 
     assert len(result.assignments) == len(tasks)
-    assert {item.recommended_assignee for item in result.assignments} == {"Rahul"}
+    assert all(
+        item.recommended_assignee in {"Rahul", None}
+        for item in result.assignments
+    )
+    assert any(item.recommended_assignee == "Rahul" for item in result.assignments)
     assert Counter(item.task_title for item in result.assignments) == Counter(
         task.title for task in tasks
     )

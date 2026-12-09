@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.database.models import (
 	AuditLogORM,
 	ProjectORM,
+	RiskRegisterORM,
 	TaskJiraLinkORM,
 	TeamMemberORM,
 )
@@ -137,6 +138,55 @@ class TaskJiraLinkRepository:
 				"task_title": row.task_title,
 				"jira_issue_key": row.jira_issue_key,
 				"project_id": row.project_id,
+			}
+			for row in rows
+		]
+
+
+class RiskRegisterRepository:
+	"""Persist and retrieve scored project risks."""
+
+	def __init__(self, session: Session) -> None:
+		self._session = session
+
+	def add_many(self, project_id: int, entries: list[dict]) -> None:
+		"""Insert risk register entries with UTC ISO timestamps."""
+		from datetime import datetime, timezone
+
+		created_at = datetime.now(timezone.utc).isoformat()
+		rows = [
+			RiskRegisterORM(
+				project_id=project_id,
+				task_title=entry["task_title"],
+				risk_level=entry["risk_level"],
+				probability=entry["probability"],
+				impact=entry["impact"],
+				score=entry["score"],
+				reason=entry["reason"],
+				recommendation=entry["recommendation"],
+				created_at=created_at,
+			)
+			for entry in entries
+		]
+		self._session.add_all(rows)
+		self._session.commit()
+
+	def list_for_project(self, project_id: int) -> list[dict]:
+		"""Return project risks ordered from highest score to lowest."""
+		rows = self._session.query(RiskRegisterORM).filter_by(
+			project_id=project_id
+		).order_by(RiskRegisterORM.score.desc()).all()
+		return [
+			{
+				"project_id": row.project_id,
+				"task_title": row.task_title,
+				"risk_level": row.risk_level,
+				"probability": row.probability,
+				"impact": row.impact,
+				"score": row.score,
+				"reason": row.reason,
+				"recommendation": row.recommendation,
+				"created_at": row.created_at,
 			}
 			for row in rows
 		]

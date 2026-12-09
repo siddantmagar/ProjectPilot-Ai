@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.agents.assignment import AssignmentValidationError
 from app.database.connection import Base
 from app.database.repositories import TeamRepository
 from app.graph.nodes import assignment_node
@@ -142,6 +143,40 @@ def test_skips_assignment_when_team_member_has_no_jira_account_id(
     mocked_assign_issue.assert_not_called()
 
 
+def test_skips_assignment_for_none_assignee(database_session: Session) -> None:
+    """Protect explicit unassigned recommendations from reaching Jira assignment."""
+    repository = TeamRepository(database_session)
+    repository.add(
+        name="Rahul",
+        jira_account_id="jira-rahul",
+        weekly_capacity_hours=40,
+        skills={"python": "high"},
+    )
+    unassigned_output = AssignmentOutput(
+        assignments=[
+            TaskAssignment(
+                task_title="Build API",
+                recommended_assignee=None,
+                reason="No relevant skill match.",
+            )
+        ]
+    )
+    mocked_assign_issue = MagicMock()
+    dependencies = patch_assignment_dependencies(
+        database_session,
+        unassigned_output,
+        mocked_assign_issue,
+    )
+
+    with ExitStack() as stack:
+        for dependency in dependencies:
+            stack.enter_context(dependency)
+        result = assignment_node(planner_state())
+
+    assert result["assignment_output"].assignments[0].recommended_assignee is None
+    mocked_assign_issue.assert_not_called()
+
+
 def test_skips_assignment_when_no_jira_issue_key_exists(
     database_session: Session,
 ) -> None:
@@ -208,3 +243,49 @@ def test_raises_on_real_jira_assignment_failure(database_session: Session) -> No
             stack.enter_context(dependency)
         with pytest.raises(RuntimeError, match=r"AIPM-100.*Rahul"):
             assignment_node(planner_state())
+
+
+def test_assignment_validation_failure_returns_unassigned_with_recovery_warning(
+    database_session: Session,
+) -> None:
+    """Protect pipeline completion and expose the manual recovery command on validation failure."""
+    repository = TeamRepository(database_session)
+    repository.add(
+        name="Rahul",
+        jira_account_id="jira-rahul",
+        weekly_capacity_hours=40,
+        skills={"python": "high"},
+    )
+    mocked_assign_issue = MagicMock()
+    dependencies = patch_assignment_dependencies(
+        database_session,
+        assignment_output("Rahul"),
+        mocked_assign_issue,
+    )
+    state = planner_state()
+    state["project_id"] = 42
+
+    with ExitStack() as stack:
+        for dependency in dependencies:
+            stack.enter_context(dependency)
+        stack.enter_context(
+            patch(
+                "app.agents.assignment.run_assignment_agent",
+                side_effect=AssignmentValidationError("invalid model output"),
+            )
+        )
+        result = assignment_node(state)
+
+    assignments = result["assignment_output"].assignments
+    assert len(assignments) == len(state["planner_output"].tasks)
+    assert all(item.recommended_assignee is None for item in assignments)
+    assert all(
+        item.reason == "Automatic assignment failed validation"
+        for item in assignments
+    )
+    assert "project_id=42" in result["assignment_warning"]
+    assert (
+        "python -m scripts.recover_assignments --project-id 42 --apply"
+        in result["assignment_warning"]
+    )
+    mocked_assign_issue.assert_not_called()

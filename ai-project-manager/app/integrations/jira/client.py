@@ -181,6 +181,7 @@ def get_issue(issue_key: str) -> JiraIssueResponse:
 		summary=fields["summary"],
 		status=fields["status"]["name"],
 		assignee_email=assignee.get("emailAddress") if assignee else None,
+		assignee_account_id=assignee.get("accountId") if assignee else None,
 	)
 
 

@@ -3,9 +3,10 @@
 import json
 import logging
 from collections import Counter
+from typing import Literal
 
 from ollama import chat
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError, create_model
 
 from app.models.assignment import AssignmentOutput
 from app.models.task import Task
@@ -22,7 +23,27 @@ class AssignmentValidationError(Exception):
 def run_assignment_agent(
 	tasks: list[Task], team: list[TeamMember]
 ) -> AssignmentOutput:
-	"""Assign tasks in one batch, retrying up to two times after validation failures."""
+	"""Assign tasks in one batch, retrying validation failures."""
+	team_names = [member.name for member in team]
+	if len(team_names) != len(set(team_names)):
+		raise ValueError("team roster must not contain duplicate names")
+
+	# Restrict structured output to the exact task titles and roster names for this call.
+	task_title_type = Literal.__getitem__(tuple(task.title for task in tasks))
+	recommended_assignee_type = Literal.__getitem__(
+		tuple([*team_names, "UNASSIGNED"])
+	)
+	LLMTaskAssignment = create_model(
+		"LLMTaskAssignment",
+		task_title=(task_title_type, ...),
+		recommended_assignee=(recommended_assignee_type, ...),
+		reason=(str, ...),
+	)
+	LLMAssignmentOutput = create_model(
+		"LLMAssignmentOutput",
+		assignments=(list[LLMTaskAssignment], ...),
+	)
+
 	# Serialize the complete input context so the model can assign the batch coherently.
 	task_details = [
 		{
@@ -47,9 +68,9 @@ def run_assignment_agent(
 		"Assign each task to exactly one team member based on relevant skills "
 		"and current workload. Give each choice a short, one-sentence text reason. "
 		"Do not invent a confidence score or numeric certainty; provide only the text reason. "
-		"If NO team member has a genuinely relevant skill for a task, you MUST respond "
-		"with exactly this reason: 'no strong skill match; assigned to least-loaded "
-		"member based on availability.' Do NOT invent a tenuous or unrelated skill "
+		"If no team member has a genuinely relevant skill for a task, set "
+		"recommended_assignee to \"UNASSIGNED\" and explain why in the reason. "
+		"Do NOT invent a tenuous or unrelated skill "
 		"connection to justify the assignment - for example, do not claim an unrelated "
 		"skill like React is relevant to a task like writing a launch announcement. "
 		"For recommended_assignee, you MUST copy the exact 'name' field value from "
@@ -71,24 +92,43 @@ def run_assignment_agent(
 			model="qwen3:4b",
 			messages=[{"role": "user", "content": prompt}],
 			think=False,
-			format=AssignmentOutput.model_json_schema(),
+			format=LLMAssignmentOutput.model_json_schema(),
 		)
 		last_raw_output = response.message.content
 
 		try:
-			# Parse the response, then validate its shape and field values with Pydantic.
+			# Validate against this call's exact task and roster values, then normalize
+			# the explicit unassigned sentinel to the public model's None representation.
 			parsed_output = json.loads(last_raw_output)
-			assignment_output = AssignmentOutput.model_validate(parsed_output)
+			llm_output = LLMAssignmentOutput.model_validate(parsed_output)
+			assignment_output = AssignmentOutput.model_validate(
+				{
+					"assignments": [
+						{
+							**assignment.model_dump(),
+							"recommended_assignee": (
+								None
+								if assignment.recommended_assignee == "UNASSIGNED"
+								else assignment.recommended_assignee
+							),
+						}
+						for assignment in llm_output.assignments
+					]
+				}
+			)
 
 			# Cross-check model references against the actual input, preventing hallucinated names.
 			input_task_titles = {task.title for task in tasks}
-			input_team_names = {member.name for member in team}
+			input_team_names = set(team_names)
 			for assignment in assignment_output.assignments:
 				if assignment.task_title not in input_task_titles:
 					raise ValueError(
 						f"unknown task_title in assignment: {assignment.task_title}"
 					)
-				if assignment.recommended_assignee not in input_team_names:
+				if (
+					assignment.recommended_assignee is not None
+					and assignment.recommended_assignee not in input_team_names
+				):
 					raise ValueError(
 						"unknown recommended_assignee in assignment: "
 						f"{assignment.recommended_assignee}"

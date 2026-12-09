@@ -154,10 +154,14 @@ def status_sync_node(state: ProjectPilotState) -> dict:
 
 def assignment_node(state: ProjectPilotState) -> dict:
     """Run the Assignment Agent against persisted team and assign Jira issues."""
-    from app.agents.assignment import run_assignment_agent
+    from app.agents.assignment import (
+        AssignmentValidationError,
+        run_assignment_agent,
+    )
     from app.integrations.jira.client import assign_issue, JiraClientError
     from app.database.connection import SessionLocal
     from app.database.repositories import TeamRepository
+    from app.models.assignment import AssignmentOutput, TaskAssignment
 
     session = SessionLocal()
     try:
@@ -169,12 +173,34 @@ def assignment_node(state: ProjectPilotState) -> dict:
                 "one team member before running assignment."
             )
 
-        assignment_output = run_assignment_agent(state["planner_output"].tasks, team)
+        assignment_warning = None
+        tasks = state["planner_output"].tasks
+        try:
+            assignment_output = run_assignment_agent(tasks, team)
+        except AssignmentValidationError:
+            assignment_output = AssignmentOutput(
+                assignments=[
+                    TaskAssignment(
+                        task_title=task.title,
+                        recommended_assignee=None,
+                        reason="Automatic assignment failed validation",
+                    )
+                    for task in tasks
+                ]
+            )
+            project_id = state.get("project_id")
+            assignment_warning = (
+                "Automatic assignment failed validation for "
+                f"project_id={project_id}. Recover assignments with: "
+                f"python -m scripts.recover_assignments --project-id {project_id} --apply"
+            )
 
         team_by_name = {member.name: member for member in team}
         jira_issue_keys = state.get("jira_issue_keys") or {}
 
         for assignment in assignment_output.assignments:
+            if assignment.recommended_assignee is None:
+                continue
             member = team_by_name.get(assignment.recommended_assignee)
             issue_key = jira_issue_keys.get(assignment.task_title)
 
@@ -191,7 +217,10 @@ def assignment_node(state: ProjectPilotState) -> dict:
                     f"{member.name}: {error}"
                 ) from error
 
-        return {"assignment_output": assignment_output}
+        return {
+            "assignment_output": assignment_output,
+            "assignment_warning": assignment_warning,
+        }
     finally:
         session.close()
 
@@ -210,6 +239,47 @@ def risk_node(state: ProjectPilotState) -> dict:
 
     result = run_risk_agent(state["planner_output"].tasks, state["statuses"])
     return {"risk_output": result}
+
+
+def risk_register_node(state: ProjectPilotState) -> dict:
+    """Persist scored risk flags for this project and return the stored rows."""
+    from app.agents.risk_score import score_risk
+    from app.database.connection import SessionLocal
+    from app.database.repositories import RiskRegisterRepository
+
+    task_by_title = {task.title: task for task in state["planner_output"].tasks}
+    status_by_title = {
+        entry.task_title: entry for entry in (state.get("statuses") or [])
+    }
+    entries: list[dict] = []
+
+    for risk in state["risk_output"].risks:
+        task = task_by_title.get(risk.task_title)
+        status_entry = status_by_title.get(risk.task_title)
+        if task is None or status_entry is None:
+            continue
+
+        score = score_risk(task, status_entry)
+        entries.append(
+            {
+                "task_title": risk.task_title,
+                "risk_level": risk.risk_level,
+                "reason": risk.reason,
+                "recommendation": risk.recommendation,
+                **score,
+            }
+        )
+
+    if not entries:
+        return {"risk_register": []}
+
+    session = SessionLocal()
+    try:
+        repo = RiskRegisterRepository(session)
+        repo.add_many(state.get("project_id"), entries)
+        return {"risk_register": entries}
+    finally:
+        session.close()
 
 
 def health_node(state):

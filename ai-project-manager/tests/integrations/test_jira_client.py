@@ -135,6 +135,33 @@ def test_get_issue_handles_missing_assignee(monkeypatch: pytest.MonkeyPatch) -> 
     assert result.assignee_email is None
 
 
+def test_get_issue_reads_account_id_when_email_is_hidden(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Protect assigned/unassigned detection from Jira email privacy settings."""
+    monkeypatch.setenv("JIRA_BASE_URL", "https://fake.jira")
+    monkeypatch.setenv("JIRA_EMAIL", "test@example.com")
+    monkeypatch.setenv("JIRA_API_TOKEN", "fake-token")
+    monkeypatch.setenv("JIRA_PROJECT_KEY", "AIPM")
+    response = fake_response(
+        200,
+        {
+            "key": "AIPM-2",
+            "fields": {
+                "summary": "Assigned task",
+                "status": {"name": "In Progress"},
+                "assignee": {"accountId": "jira-account-2"},
+            },
+        },
+    )
+    monkeypatch.setattr(client.httpx, "get", MagicMock(return_value=response))
+
+    result = client.get_issue("AIPM-2")
+
+    assert result.assignee_account_id == "jira-account-2"
+    assert result.assignee_email is None
+
+
 def test_missing_config_raises_value_error(monkeypatch: pytest.MonkeyPatch) -> None:
     """Protect against issuing Jira requests when the API token is not configured."""
     monkeypatch.setenv("JIRA_BASE_URL", "https://fake.jira")

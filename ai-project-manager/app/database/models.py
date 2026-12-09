@@ -76,3 +76,19 @@ class ProjectORM(Base):
     deadline: Mapped[str] = mapped_column(String(100), nullable=False)
     team_size: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[str] = mapped_column(String(50), nullable=False)
+
+class RiskRegisterORM(Base):
+    """Persist deterministic risk scores and recommendations for a project."""
+
+    __tablename__ = "risk_register"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    task_title: Mapped[str] = mapped_column(String(500), nullable=False)
+    risk_level: Mapped[str] = mapped_column(String(20), nullable=False)
+    probability: Mapped[int] = mapped_column(Integer, nullable=False)
+    impact: Mapped[int] = mapped_column(Integer, nullable=False)
+    score: Mapped[int] = mapped_column(Integer, nullable=False)
+    reason: Mapped[str] = mapped_column(String, nullable=False)
+    recommendation: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[str] = mapped_column(String(50), nullable=False)

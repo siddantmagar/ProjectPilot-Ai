@@ -42,10 +42,16 @@ def display_results(result: dict) -> None:
 		st.markdown(f"**{task_title}**: {issue_link}")
 
 	st.header("Assignments")
+	if result.get("assignment_warning"):
+		st.warning(result["assignment_warning"])
 	assignment_rows = [
 		{
 			"Task": assignment.task_title,
-			"Assignee": assignment.recommended_assignee,
+			"Assignee": (
+				assignment.recommended_assignee
+				if assignment.recommended_assignee is not None
+				else "Unassigned"
+			),
 			"Reason": assignment.reason,
 		}
 		for assignment in result["assignment_output"].assignments

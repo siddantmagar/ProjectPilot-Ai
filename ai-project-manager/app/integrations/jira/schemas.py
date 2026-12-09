@@ -16,6 +16,7 @@ class JiraIssueResponse(BaseModel):
 	summary: str
 	status: str
 	assignee_email: str | None = None
+	assignee_account_id: str | None = None
 
 
 class JiraUserResponse(BaseModel):

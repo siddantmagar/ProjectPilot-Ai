@@ -12,6 +12,7 @@ from app.graph.nodes import (
 	progress_node,
 	reporting_node,
 	risk_node,
+	risk_register_node,
 	jira_creation_node,
 	status_sync_node,
 )
@@ -46,6 +47,7 @@ def build_workflow():
 	graph.add_node("assignment", assignment_node)
 	graph.add_node("progress", progress_node)
 	graph.add_node("risk", risk_node)
+	graph.add_node("risk_register", risk_register_node)
 	graph.add_node("health", health_node)
 	graph.add_node("reporting", reporting_node)
 
@@ -62,7 +64,8 @@ def build_workflow():
 	graph.add_edge("status_sync", "assignment")
 	graph.add_edge("assignment", "progress")
 	graph.add_edge("progress", "risk")
-	graph.add_edge("risk", "health")
+	graph.add_edge("risk", "risk_register")
+	graph.add_edge("risk_register", "health")
 	graph.add_edge("health", "reporting")
 	graph.add_edge("reporting", END)
 
