@@ -104,3 +104,69 @@ def test_green_otherwise() -> None:
     risks = RiskOutput(risks=[])
 
     assert compute_health(progress, risks).status == "green"
+
+
+def test_risk_register_score_six_is_yellow() -> None:
+    """Protect against moderate persisted risk scores being incorrectly marked green."""
+    progress = ProgressOutput(
+        total_tasks=3,
+        completed_tasks=1,
+        in_progress_tasks=2,
+        todo_tasks=0,
+        blocked_tasks=0,
+        completion_percent=33.3,
+        overdue_task_titles=[],
+        blocked_task_titles=[],
+    )
+    risks = RiskOutput(risks=[])
+    register = [{"score": 6, "task_title": "Build API"}]
+
+    result = compute_health(progress, risks, register)
+
+    assert result.status == "yellow"
+    assert "1 risks identified" in result.explanation
+    assert "highest score 6" in result.explanation
+
+
+def test_risk_register_score_nine_is_red() -> None:
+    """Protect against critical persisted risk scores being classified as yellow."""
+    progress = ProgressOutput(
+        total_tasks=3,
+        completed_tasks=1,
+        in_progress_tasks=2,
+        todo_tasks=0,
+        blocked_tasks=0,
+        completion_percent=33.3,
+        overdue_task_titles=[],
+        blocked_task_titles=[],
+    )
+    risks = RiskOutput(risks=[])
+    register = [{"score": 9, "task_title": "Build API"}]
+
+    assert compute_health(progress, risks, register).status == "red"
+
+
+def test_none_risk_register_preserves_risk_level_behavior() -> None:
+    """Protect backward compatibility when callers have no persisted risk register."""
+    progress = ProgressOutput(
+        total_tasks=3,
+        completed_tasks=1,
+        in_progress_tasks=2,
+        todo_tasks=0,
+        blocked_tasks=0,
+        completion_percent=33.3,
+        overdue_task_titles=[],
+        blocked_task_titles=[],
+    )
+    risks = RiskOutput(
+        risks=[
+            RiskFlag(
+                task_title="Build API",
+                risk_level="high",
+                reason="High-priority work is blocked.",
+                recommendation="Resolve the blocker.",
+            )
+        ]
+    )
+
+    assert compute_health(progress, risks, None).status == "red"

@@ -1,4 +1,4 @@
-from sqlalchemy import Integer, String, UniqueConstraint
+from sqlalchemy import Float, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.connection import Base
@@ -112,3 +112,21 @@ class RiskRegisterORM(Base):
     reason: Mapped[str] = mapped_column(String, nullable=False)
     recommendation: Mapped[str] = mapped_column(String, nullable=False)
     created_at: Mapped[str] = mapped_column(String(50), nullable=False)
+
+
+class ProjectSnapshotORM(Base):
+    """Persist a project's progress and health at a point in time."""
+
+    __tablename__ = "project_snapshots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[str] = mapped_column(String(50), nullable=False)
+    total_tasks: Mapped[int] = mapped_column(Integer, nullable=False)
+    completed_tasks: Mapped[int] = mapped_column(Integer, nullable=False)
+    in_progress_tasks: Mapped[int] = mapped_column(Integer, nullable=False)
+    blocked_tasks: Mapped[int] = mapped_column(Integer, nullable=False)
+    overdue_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    completion_percent: Mapped[float] = mapped_column(Float, nullable=False)
+    health_status: Mapped[str] = mapped_column(String(10), nullable=False)
+    health_explanation: Mapped[str] = mapped_column(String, nullable=False)

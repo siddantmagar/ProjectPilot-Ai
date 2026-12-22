@@ -298,12 +298,14 @@ def risk_register_node(state: ProjectPilotState) -> dict:
         session.close()
 
 
-def health_node(state):
+def health_node(state, risk_register=None):
     from app.agents.health import compute_health
 
     return {
         "health_output": compute_health(
-            state["progress_output"], state["risk_output"]
+            state["progress_output"],
+            state["risk_output"],
+            risk_register if risk_register is not None else state.get("risk_register"),
         )
     }
 

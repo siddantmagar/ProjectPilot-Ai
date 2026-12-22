@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.database.models import (
 	AuditLogORM,
 	ProjectORM,
+	ProjectSnapshotORM,
 	ProjectTaskORM,
 	RiskRegisterORM,
 	TaskJiraLinkORM,
@@ -143,7 +144,6 @@ class TaskJiraLinkRepository:
 			for row in rows
 		]
 
-
 class ProjectTaskRepository:
 	"""Persist Planner task details and Jira links for each project run."""
 
@@ -239,6 +239,13 @@ class RiskRegisterRepository:
 			}
 			for row in rows
 		]
+
+	def delete_for_project(self, project_id: int) -> None:
+		"""Delete risk register entries belonging only to this project."""
+		self._session.query(RiskRegisterORM).filter_by(
+			project_id=project_id
+		).delete(synchronize_session=False)
+		self._session.commit()
 
 
 class AuditLogRepository:
@@ -372,4 +379,67 @@ class ProjectRepository:
 			}
 			for row in rows
 		]
+
+
+class ProjectSnapshotRepository:
+	"""Persist and retrieve point-in-time project progress and health snapshots."""
+
+	def __init__(self, session: Session) -> None:
+		self._session = session
+
+	def add(self, project_id: int, progress_output, health_output) -> None:
+		"""Persist a snapshot using progress and health outputs."""
+		from datetime import datetime, timezone
+
+		row = ProjectSnapshotORM(
+			project_id=project_id,
+			created_at=datetime.now(timezone.utc).isoformat(),
+			total_tasks=progress_output.total_tasks,
+			completed_tasks=progress_output.completed_tasks,
+			in_progress_tasks=progress_output.in_progress_tasks,
+			blocked_tasks=progress_output.blocked_tasks,
+			overdue_count=len(progress_output.overdue_task_titles),
+			completion_percent=progress_output.completion_percent,
+			health_status=health_output.status,
+			health_explanation=health_output.explanation,
+		)
+		self._session.add(row)
+		self._session.commit()
+		self._session.refresh(row)
+
+	def latest_for_project(self, project_id: int) -> dict | None:
+		"""Return the newest snapshot for a project, or None when absent."""
+		row = (
+			self._session.query(ProjectSnapshotORM)
+			.filter_by(project_id=project_id)
+			.order_by(ProjectSnapshotORM.created_at.desc(), ProjectSnapshotORM.id.desc())
+			.first()
+		)
+		return self._to_dict(row) if row is not None else None
+
+	def list_for_project(self, project_id: int) -> list[dict]:
+		"""Return all project snapshots newest first."""
+		rows = (
+			self._session.query(ProjectSnapshotORM)
+			.filter_by(project_id=project_id)
+			.order_by(ProjectSnapshotORM.created_at.desc(), ProjectSnapshotORM.id.desc())
+			.all()
+		)
+		return [self._to_dict(row) for row in rows]
+
+	@staticmethod
+	def _to_dict(row: ProjectSnapshotORM) -> dict:
+		return {
+			"id": row.id,
+			"project_id": row.project_id,
+			"created_at": row.created_at,
+			"total_tasks": row.total_tasks,
+			"completed_tasks": row.completed_tasks,
+			"in_progress_tasks": row.in_progress_tasks,
+			"blocked_tasks": row.blocked_tasks,
+			"overdue_count": row.overdue_count,
+			"completion_percent": row.completion_percent,
+			"health_status": row.health_status,
+			"health_explanation": row.health_explanation,
+		}
 	
