@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.database.models import (
 	AuditLogORM,
 	ProjectORM,
+	ProjectTaskORM,
 	RiskRegisterORM,
 	TaskJiraLinkORM,
 	TeamMemberORM,
@@ -138,6 +139,54 @@ class TaskJiraLinkRepository:
 				"task_title": row.task_title,
 				"jira_issue_key": row.jira_issue_key,
 				"project_id": row.project_id,
+			}
+			for row in rows
+		]
+
+
+class ProjectTaskRepository:
+	"""Persist Planner task details and Jira links for each project run."""
+
+	def __init__(self, session: Session) -> None:
+		self._session = session
+
+	def upsert_many(self, project_id: int, rows: list[dict]) -> None:
+		"""Insert or update project tasks keyed by ``(project_id, title)``."""
+		for values in rows:
+			row = self._session.query(ProjectTaskORM).filter_by(
+				project_id=project_id,
+				title=values["title"],
+			).first()
+			if row is None:
+				row = ProjectTaskORM(project_id=project_id, **values)
+				self._session.add(row)
+			else:
+				for field in (
+					"description",
+					"priority",
+					"estimated_days",
+					"epic",
+					"jira_issue_key",
+					"jira_issue_id",
+				):
+					setattr(row, field, values[field])
+		self._session.commit()
+
+	def list_for_project(self, project_id: int) -> list[dict]:
+		"""Return project task details and Jira links in insertion order."""
+		rows = self._session.query(ProjectTaskORM).filter_by(
+			project_id=project_id
+		).order_by(ProjectTaskORM.id).all()
+		return [
+			{
+				"project_id": row.project_id,
+				"title": row.title,
+				"description": row.description,
+				"priority": row.priority,
+				"estimated_days": row.estimated_days,
+				"epic": row.epic,
+				"jira_issue_key": row.jira_issue_key,
+				"jira_issue_id": row.jira_issue_id,
 			}
 			for row in rows
 		]

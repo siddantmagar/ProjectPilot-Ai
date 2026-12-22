@@ -325,3 +325,53 @@ def search_issues_by_project(
 
 	# Larger projects would need to loop on nextPageToken until all issues are fetched.
 	return data["issues"]
+
+
+def search_issues_by_keys(
+	issue_keys: list[str],
+	reconcile_issue_ids: list[str] | None = None,
+) -> list[dict]:
+	"""Fetch raw Jira issues by key in batches of 50 using JQL search."""
+	if not issue_keys:
+		return []
+
+	base_url, email, token, _ = _load_config()
+	issues: list[dict] = []
+	for start in range(0, len(issue_keys), 50):
+		key_batch = issue_keys[start : start + 50]
+		params = {
+			"jql": f"key in ({','.join(key_batch)})",
+			"maxResults": 100,
+			"fields": ["summary", "status", "flagged"],
+		}
+		if reconcile_issue_ids:
+			params["reconcileIssues"] = reconcile_issue_ids[:50]
+
+		try:
+			response = httpx.get(
+				f"{base_url.rstrip('/')}/rest/api/3/search/jql",
+				headers=_auth_header(email, token),
+				params=params,
+				timeout=10,
+			)
+		except httpx.TimeoutException as error:
+			raise JiraClientError(
+				"Jira network/timeout error while searching issue keys"
+			) from error
+		except httpx.ConnectError as error:
+			raise JiraClientError(
+				"Jira network/timeout error while connecting"
+			) from error
+
+		_raise_http_error(response, "search_issues_by_keys")
+		try:
+			data = response.json()
+		except json.JSONDecodeError as error:
+			raise JiraClientError(
+				f"Jira returned an unparseable response body: {response.text}",
+				status_code=response.status_code,
+				response_body=response.text,
+			) from error
+		issues.extend(data["issues"])
+
+	return issues

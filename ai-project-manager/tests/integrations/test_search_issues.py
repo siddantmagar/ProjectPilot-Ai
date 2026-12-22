@@ -88,3 +88,22 @@ def test_search_issues_raises_on_401(monkeypatch: pytest.MonkeyPatch) -> None:
         client.search_issues_by_project()
 
     assert error.value.status_code == 401
+
+
+def test_search_issues_by_keys_chunks_120_keys_into_three_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Protect against oversized JQL key lists by batching at 50 keys per request."""
+    set_fake_jira_environment(monkeypatch)
+    mock_get = MagicMock(return_value=fake_response(200, {"issues": []}))
+    monkeypatch.setattr(client.httpx, "get", mock_get)
+    issue_keys = [f"AIPM-{index}" for index in range(120)]
+
+    result = client.search_issues_by_keys(issue_keys)
+
+    assert result == []
+    assert mock_get.call_count == 3
+    jql_queries = [call.kwargs["params"]["jql"] for call in mock_get.call_args_list]
+    assert len(jql_queries[0].removeprefix("key in (").removesuffix(")").split(",")) == 50
+    assert len(jql_queries[1].removeprefix("key in (").removesuffix(")").split(",")) == 50
+    assert len(jql_queries[2].removeprefix("key in (").removesuffix(")").split(",")) == 20

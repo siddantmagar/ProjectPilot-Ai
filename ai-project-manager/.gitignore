@@ -39,3 +39,5 @@ chroma/
 .vscode/
 .DS_Store
 Thumbs.db
+
+*.bak

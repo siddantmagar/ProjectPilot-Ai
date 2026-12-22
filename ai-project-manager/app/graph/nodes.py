@@ -114,7 +114,11 @@ def audit_log_node(state: ProjectPilotState) -> dict:
 
 def status_sync_node(state: ProjectPilotState) -> dict:
     """Replace stubbed statuses with real Jira status data and mapped states."""
-    from app.integrations.jira.client import search_issues_by_project
+    from app.integrations.jira.client import (
+        JiraClientError,
+        get_issue,
+        search_issues_by_keys,
+    )
     from app.integrations.jira.status_map import map_jira_status
     from app.models.progress import TaskStatusEntry
     import os
@@ -122,30 +126,42 @@ def status_sync_node(state: ProjectPilotState) -> dict:
     project_key = os.getenv("JIRA_PROJECT_KEY")
     jira_issue_keys = state.get("jira_issue_keys") or {}
     jira_issue_ids = state.get("jira_issue_ids") or {}
-    issue_key_to_title = {value: key for key, value in jira_issue_keys.items()}
-
-    raw_issues = search_issues_by_project(
-        project_key,
+    raw_issues = search_issues_by_keys(
+        list(jira_issue_keys.values()),
         reconcile_issue_ids=list(jira_issue_ids.values()),
     )
+    issue_by_key = {issue["key"]: issue for issue in raw_issues}
 
     statuses = []
-    for issue in raw_issues:
-        task_title = issue_key_to_title.get(issue["key"])
-        if task_title is None:
-            continue
+    for task_title, issue_key in jira_issue_keys.items():
+        issue = issue_by_key.get(issue_key)
+        if issue is not None:
+            status_name = issue["fields"]["status"]["name"]
+            status_category = issue["fields"]["status"]["statusCategory"]["name"]
+            internal_status = map_jira_status(
+                project_key, status_name, status_category
+            )
+            is_overdue = bool(issue["fields"].get("flagged", False))
+        else:
+            try:
+                issue_details = get_issue(issue_key)
+            except JiraClientError as error:
+                if error.status_code != 404:
+                    raise
+                status_name = None
+                internal_status = "unknown"
+                is_overdue = False
+            else:
+                status_name = issue_details.status
+                internal_status = map_jira_status(project_key, status_name, "")
+                is_overdue = False
 
-        status_name = issue["fields"]["status"]["name"]
-        status_category = issue["fields"]["status"]["statusCategory"]["name"]
-        internal_status = map_jira_status(
-            project_key, status_name, status_category
-        )
         statuses.append(
             TaskStatusEntry(
                 task_title=task_title,
                 status=internal_status,
                 jira_status_name=status_name,
-                is_overdue=bool(issue["fields"].get("flagged", False)),
+                is_overdue=is_overdue,
             )
         )
 
@@ -309,7 +325,7 @@ def jira_creation_node(state: ProjectPilotState) -> dict:
     """Create or reuse one real Jira issue for each Planner task idempotently."""
     from app.integrations.jira.client import JiraClientError, create_issue
     from app.database.connection import SessionLocal
-    from app.database.repositories import TaskJiraLinkRepository
+    from app.database.repositories import ProjectTaskRepository, TaskJiraLinkRepository
     import os
 
     project_key = os.getenv("JIRA_PROJECT_KEY")
@@ -350,6 +366,24 @@ def jira_creation_node(state: ProjectPilotState) -> dict:
             )
             issue_keys[task.title] = response.key
             issue_ids[task.title] = response.id
+
+        project_id = state.get("project_id")
+        if project_id is not None:
+            ProjectTaskRepository(session).upsert_many(
+                project_id,
+                [
+                    {
+                        "title": task.title,
+                        "description": task.description,
+                        "priority": task.priority,
+                        "estimated_days": task.estimated_days,
+                        "epic": task.epic,
+                        "jira_issue_key": issue_keys.get(task.title),
+                        "jira_issue_id": issue_ids.get(task.title),
+                    }
+                    for task in state["planner_output"].tasks
+                ],
+            )
 
         return {"jira_issue_keys": issue_keys, "jira_issue_ids": issue_ids}
     finally:

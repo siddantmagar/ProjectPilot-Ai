@@ -7,7 +7,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.database.connection import Base
-from app.database.repositories import TaskJiraLinkRepository
+from app.database.models import ProjectTaskORM
+from app.database.repositories import ProjectTaskRepository, TaskJiraLinkRepository
 from app.graph.nodes import jira_creation_node
 from app.integrations.jira.client import JiraClientError
 from app.models.task import PlannerOutput, Task
@@ -124,3 +125,56 @@ def test_partial_failure_reports_progress(database_session: Session) -> None:
         TaskJiraLinkRepository(database_session).get_issue_key("AIPM", "Build API")
         == "AIPM-100"
     )
+
+
+def test_persists_project_tasks_including_reused_issue_key(
+    database_session: Session,
+) -> None:
+    """Protect project task records from omitting reused Jira links."""
+    TaskJiraLinkRepository(database_session).record_link(
+        "AIPM", "Build API", "AIPM-42", "42"
+    )
+    state = node_state()
+    state["project_id"] = 17
+    mock_create_issue = MagicMock(
+        return_value=SimpleNamespace(key="AIPM-101", id="101")
+    )
+
+    with patch(
+        "app.database.connection.SessionLocal",
+        MagicMock(return_value=database_session),
+    ), patch(
+        "app.integrations.jira.client.create_issue", mock_create_issue
+    ), patch.dict("os.environ", {"JIRA_PROJECT_KEY": "AIPM"}):
+        jira_creation_node(state)
+
+    rows = ProjectTaskRepository(database_session).list_for_project(17)
+    assert len(rows) == 2
+    rows_by_title = {row["title"]: row for row in rows}
+    assert rows_by_title["Build API"]["jira_issue_key"] == "AIPM-42"
+    assert rows_by_title["Build API"]["jira_issue_id"] == "42"
+    assert rows_by_title["Write tests"]["jira_issue_key"] == "AIPM-101"
+    assert rows_by_title["Write tests"]["jira_issue_id"] == "101"
+    assert rows_by_title["Build API"]["description"] == "Create API endpoints."
+
+
+def test_does_not_persist_project_tasks_without_project_id(
+    database_session: Session,
+) -> None:
+    """Protect unscoped workflow runs from writing project task rows."""
+    mock_create_issue = MagicMock(
+        side_effect=[
+            SimpleNamespace(key="AIPM-100", id="100"),
+            SimpleNamespace(key="AIPM-101", id="101"),
+        ]
+    )
+
+    with patch(
+        "app.database.connection.SessionLocal",
+        MagicMock(return_value=database_session),
+    ), patch(
+        "app.integrations.jira.client.create_issue", mock_create_issue
+    ), patch.dict("os.environ", {"JIRA_PROJECT_KEY": "AIPM"}):
+        jira_creation_node(node_state())
+
+    assert database_session.query(ProjectTaskORM).count() == 0

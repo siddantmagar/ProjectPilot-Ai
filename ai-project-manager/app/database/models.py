@@ -45,6 +45,26 @@ class TaskJiraLinkORM(Base):
     )
 
 
+class ProjectTaskORM(Base):
+    """Persist approved Planner task details and their Jira issue links."""
+
+    __tablename__ = "project_tasks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    title: Mapped[str] = mapped_column(String(500), nullable=False)
+    description: Mapped[str] = mapped_column(String, nullable=False)
+    priority: Mapped[str] = mapped_column(String(20), nullable=False)
+    estimated_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    epic: Mapped[str] = mapped_column(String(500), nullable=False)
+    jira_issue_key: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    jira_issue_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("project_id", "title", name="uq_project_id_task_title"),
+    )
+
+
 class AuditLogORM(Base):
     """Record AI recommendations and resulting human approval decisions."""
 
