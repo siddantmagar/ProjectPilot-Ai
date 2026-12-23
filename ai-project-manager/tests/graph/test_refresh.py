@@ -136,6 +136,16 @@ def test_refresh_writes_snapshot_with_correct_counts(
     assert result["snapshot"]["completion_percent"] == 50.0
     assert result["health"].status == "yellow"
 
+    session = session_factory()
+    try:
+        tasks = ProjectTaskRepository(session).list_for_project(project_id)
+        assert len(tasks) == 2
+        assert all(task["last_status"] for task in tasks)
+        assert all(task["last_synced_at"] for task in tasks)
+        assert {task["last_status"] for task in tasks} == {"todo", "done"}
+    finally:
+        session.close()
+
 
 def test_two_refreshes_leave_one_current_risk_register_set(
     refresh_database,

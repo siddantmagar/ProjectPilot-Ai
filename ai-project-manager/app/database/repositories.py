@@ -187,9 +187,29 @@ class ProjectTaskRepository:
 				"epic": row.epic,
 				"jira_issue_key": row.jira_issue_key,
 				"jira_issue_id": row.jira_issue_id,
+				"last_status": row.last_status,
+				"last_jira_status": row.last_jira_status,
+				"last_synced_at": row.last_synced_at,
 			}
 			for row in rows
 		]
+
+	def update_statuses(self, project_id: int, statuses: list) -> None:
+		"""Update saved task status details from the latest Jira sync."""
+		from datetime import datetime, timezone
+
+		synced_at = datetime.now(timezone.utc).isoformat()
+		for status in statuses:
+			row = self._session.query(ProjectTaskORM).filter_by(
+				project_id=project_id,
+				title=status.task_title,
+			).first()
+			if row is None:
+				continue
+			row.last_status = status.status
+			row.last_jira_status = status.jira_status_name
+			row.last_synced_at = synced_at
+		self._session.commit()
 
 
 class RiskRegisterRepository:

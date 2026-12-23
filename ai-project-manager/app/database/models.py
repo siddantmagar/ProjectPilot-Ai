@@ -59,6 +59,9 @@ class ProjectTaskORM(Base):
     epic: Mapped[str] = mapped_column(String(500), nullable=False)
     jira_issue_key: Mapped[str | None] = mapped_column(String(50), nullable=True)
     jira_issue_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    last_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    last_jira_status: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    last_synced_at: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
     __table_args__ = (
         UniqueConstraint("project_id", "title", name="uq_project_id_task_title"),

@@ -55,7 +55,17 @@ def refresh_project(project_id: int) -> dict:
         "project_id": project_id,
     }
 
-    for node in (status_sync_node, progress_node, risk_node):
+    state.update(status_sync_node(state))
+    session = SessionLocal()
+    try:
+        ProjectTaskRepository(session).update_statuses(
+            project_id,
+            state["statuses"],
+        )
+    finally:
+        session.close()
+
+    for node in (progress_node, risk_node):
         state.update(node(state))
 
     session = SessionLocal()

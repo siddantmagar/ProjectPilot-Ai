@@ -77,4 +77,7 @@ def test_upserting_project_task_twice_updates_without_duplicate(
         "epic": "Platform",
         "jira_issue_key": "AIPM-200",
         "jira_issue_id": "200",
+        "last_status": None,
+        "last_jira_status": None,
+        "last_synced_at": None,
     }
