@@ -12,3 +12,5 @@ python-dotenv
 pytest
 sqlalchemy
 alembic
+python-docx
+reportlab
