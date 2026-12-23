@@ -61,6 +61,7 @@ def refresh_project(project_id: int) -> dict:
         ProjectTaskRepository(session).update_statuses(
             project_id,
             state["statuses"],
+            state["assignees"],
         )
     finally:
         session.close()

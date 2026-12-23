@@ -190,11 +190,18 @@ class ProjectTaskRepository:
 				"last_status": row.last_status,
 				"last_jira_status": row.last_jira_status,
 				"last_synced_at": row.last_synced_at,
+				"last_assignee": row.last_assignee,
+				"last_assignee_account_id": row.last_assignee_account_id,
 			}
 			for row in rows
 		]
 
-	def update_statuses(self, project_id: int, statuses: list) -> None:
+	def update_statuses(
+		self,
+		project_id: int,
+		statuses: list,
+		assignees: dict[str, tuple[str | None, str | None]] | None = None,
+	) -> None:
 		"""Update saved task status details from the latest Jira sync."""
 		from datetime import datetime, timezone
 
@@ -209,6 +216,10 @@ class ProjectTaskRepository:
 			row.last_status = status.status
 			row.last_jira_status = status.jira_status_name
 			row.last_synced_at = synced_at
+			if assignees is not None:
+				row.last_assignee, row.last_assignee_account_id = assignees.get(
+					status.task_title, (None, None)
+				)
 		self._session.commit()
 
 

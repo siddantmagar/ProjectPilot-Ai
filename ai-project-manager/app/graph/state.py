@@ -25,6 +25,7 @@ class ProjectPilotState(TypedDict):
 	# Populated by each node in sequence
 	planner_output: Optional[PlannerOutput]
 	statuses: Optional[list[TaskStatusEntry]]
+	assignees: Optional[dict]
 	assignment_output: Optional[AssignmentOutput]
 	assignment_warning: Optional[str]
 	progress_output: Optional[ProgressOutput]

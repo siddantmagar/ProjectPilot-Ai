@@ -133,6 +133,7 @@ def status_sync_node(state: ProjectPilotState) -> dict:
     issue_by_key = {issue["key"]: issue for issue in raw_issues}
 
     statuses = []
+    assignees = {}
     for task_title, issue_key in jira_issue_keys.items():
         issue = issue_by_key.get(issue_key)
         if issue is not None:
@@ -142,6 +143,11 @@ def status_sync_node(state: ProjectPilotState) -> dict:
                 project_key, status_name, status_category
             )
             is_overdue = bool(issue["fields"].get("flagged", False))
+            assignee = issue["fields"].get("assignee")
+            assignees[task_title] = (
+                assignee.get("displayName") if assignee else None,
+                assignee.get("accountId") if assignee else None,
+            )
         else:
             try:
                 issue_details = get_issue(issue_key)
@@ -151,10 +157,12 @@ def status_sync_node(state: ProjectPilotState) -> dict:
                 status_name = None
                 internal_status = "unknown"
                 is_overdue = False
+                assignees[task_title] = (None, None)
             else:
                 status_name = issue_details.status
                 internal_status = map_jira_status(project_key, status_name, "")
                 is_overdue = False
+                assignees[task_title] = (None, issue_details.assignee_account_id)
 
         statuses.append(
             TaskStatusEntry(
@@ -165,7 +173,7 @@ def status_sync_node(state: ProjectPilotState) -> dict:
             )
         )
 
-    return {"statuses": statuses}
+    return {"statuses": statuses, "assignees": assignees}
 
 
 def assignment_node(state: ProjectPilotState) -> dict:

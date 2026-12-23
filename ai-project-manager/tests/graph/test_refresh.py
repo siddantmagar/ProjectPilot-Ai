@@ -62,8 +62,8 @@ def refresh_database() -> Iterator[tuple[sessionmaker, int]]:
         engine.dispose()
 
 
-def mocked_jira_issues() -> list[dict]:
-    """Return current statuses for the two persisted Jira-linked tasks."""
+def mocked_jira_issues(with_assignees: bool = True) -> list[dict]:
+    """Return current statuses and optionally assigned users for both Jira tasks."""
     return [
         {
             "key": "AIPM-1",
@@ -73,6 +73,11 @@ def mocked_jira_issues() -> list[dict]:
                     "statusCategory": {"name": "To Do"},
                 },
                 "flagged": False,
+                "assignee": (
+                    {"displayName": "Rahul", "accountId": "acct-rahul"}
+                    if with_assignees
+                    else None
+                ),
             },
         },
         {
@@ -83,6 +88,11 @@ def mocked_jira_issues() -> list[dict]:
                     "statusCategory": {"name": "Done"},
                 },
                 "flagged": False,
+                "assignee": (
+                    {"displayName": "Priya", "accountId": "acct-priya"}
+                    if with_assignees
+                    else None
+                ),
             },
         },
     ]
@@ -143,6 +153,9 @@ def test_refresh_writes_snapshot_with_correct_counts(
         assert all(task["last_status"] for task in tasks)
         assert all(task["last_synced_at"] for task in tasks)
         assert {task["last_status"] for task in tasks} == {"todo", "done"}
+        build_api = next(task for task in tasks if task["title"] == "Build API")
+        assert build_api["last_assignee"] == "Rahul"
+        assert build_api["last_assignee_account_id"] == "acct-rahul"
     finally:
         session.close()
 
@@ -212,3 +225,29 @@ def test_refresh_never_calls_jira_write_functions(
 
     mock_create_issue.assert_not_called()
     mock_assign_issue.assert_not_called()
+
+
+def test_later_refresh_clears_assignee_when_jira_unassigns_task(
+    refresh_database,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Protect against stale assignee metadata after Jira unassigns a task."""
+    session_factory, project_id = refresh_database
+    patch_refresh_dependencies(monkeypatch, session_factory)
+
+    refresh_project(project_id)
+    monkeypatch.setattr(
+        jira_client,
+        "search_issues_by_keys",
+        MagicMock(return_value=mocked_jira_issues(with_assignees=False)),
+    )
+    refresh_project(project_id)
+
+    session = session_factory()
+    try:
+        tasks = ProjectTaskRepository(session).list_for_project(project_id)
+        build_api = next(task for task in tasks if task["title"] == "Build API")
+        assert build_api["last_assignee"] is None
+        assert build_api["last_assignee_account_id"] is None
+    finally:
+        session.close()

@@ -295,7 +295,7 @@ def search_issues_by_project(
 	params = {
 		"jql": f"project = {selected_project_key}",
 		"maxResults": 100,
-		"fields": ["summary", "status", "flagged"],
+		"fields": ["summary", "status", "flagged", "assignee"],
 	}
 	if reconcile_issue_ids:
 		params["reconcileIssues"] = reconcile_issue_ids[:50]
@@ -342,7 +342,7 @@ def search_issues_by_keys(
 		params = {
 			"jql": f"key in ({','.join(key_batch)})",
 			"maxResults": 100,
-			"fields": ["summary", "status", "flagged"],
+			"fields": ["summary", "status", "flagged", "assignee"],
 		}
 		if reconcile_issue_ids:
 			params["reconcileIssues"] = reconcile_issue_ids[:50]

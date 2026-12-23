@@ -9,6 +9,7 @@ def jira_issue(
     status_name: str,
     category: str,
     flagged: bool = False,
+    assignee: dict | None = None,
 ) -> dict:
     """Create a raw Jira issue payload for status-sync tests."""
     return {
@@ -20,6 +21,7 @@ def jira_issue(
                 "statusCategory": {"name": category},
             },
             "flagged": flagged,
+            "assignee": assignee,
         },
     }
 
@@ -110,6 +112,48 @@ def test_sets_is_overdue_from_flagged_field(monkeypatch) -> None:
     assert result["statuses"][0].is_overdue is True
 
 
+def test_captures_assignee_display_name_and_account_id(monkeypatch) -> None:
+    """Protect against dropping Jira assignee identity during status sync."""
+    state = sync_state()
+    monkeypatch.setattr(
+        client,
+        "search_issues_by_keys",
+        MagicMock(
+            return_value=[
+                jira_issue(
+                    "AIPM-1",
+                    "In Progress",
+                    "In Progress",
+                    assignee={"displayName": "Rahul", "accountId": "acct-1"},
+                )
+            ]
+        ),
+    )
+    monkeypatch.setenv("JIRA_PROJECT_KEY", "AIPM")
+
+    result = status_sync_node(state)
+
+    assert result["assignees"]["Build API"] == ("Rahul", "acct-1")
+    assert result["assignees"]["Write tests"] == (None, None)
+
+
+def test_null_assignee_returns_none_pair(monkeypatch) -> None:
+    """Protect against null Jira assignees becoming stale persisted assignments."""
+    state = sync_state()
+    monkeypatch.setattr(
+        client,
+        "search_issues_by_keys",
+        MagicMock(
+            return_value=[jira_issue("AIPM-1", "To Do", "To Do", assignee=None)]
+        ),
+    )
+    monkeypatch.setenv("JIRA_PROJECT_KEY", "AIPM")
+
+    result = status_sync_node(state)
+
+    assert result["assignees"]["Build API"] == (None, None)
+
+
 def test_missing_search_result_falls_back_to_get_issue(monkeypatch) -> None:
     """Protect against eventual-consistency misses leaving a tracked task unreported."""
     state = sync_state()
@@ -119,6 +163,7 @@ def test_missing_search_result_falls_back_to_get_issue(monkeypatch) -> None:
             key="AIPM-2",
             summary="Write tests",
             status="Testing",
+            assignee_account_id="acct-write-tests",
         )
     )
     monkeypatch.setattr(client, "search_issues_by_keys", mock_search)
@@ -134,6 +179,7 @@ def test_missing_search_result_falls_back_to_get_issue(monkeypatch) -> None:
     assert fallback_status.status == "in_progress"
     assert fallback_status.jira_status_name == "Testing"
     assert fallback_status.is_overdue is False
+    assert result["assignees"]["Write tests"] == (None, "acct-write-tests")
 
 
 def test_fallback_404_produces_unknown_status(monkeypatch) -> None:
@@ -153,6 +199,7 @@ def test_fallback_404_produces_unknown_status(monkeypatch) -> None:
     assert all(status.status == "unknown" for status in result["statuses"])
     assert all(status.jira_status_name is None for status in result["statuses"])
     assert all(status.is_overdue is False for status in result["statuses"])
+    assert all(value == (None, None) for value in result["assignees"].values())
 
 
 def test_returns_one_status_per_tracked_task_title(monkeypatch) -> None:
@@ -180,3 +227,4 @@ def test_returns_one_status_per_tracked_task_title(monkeypatch) -> None:
     assert {status.task_title for status in result["statuses"]} == set(
         state["jira_issue_keys"]
     )
+    assert set(result["assignees"]) == set(state["jira_issue_keys"])

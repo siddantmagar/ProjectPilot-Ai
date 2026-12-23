@@ -80,4 +80,6 @@ def test_upserting_project_task_twice_updates_without_duplicate(
         "last_status": None,
         "last_jira_status": None,
         "last_synced_at": None,
+        "last_assignee": None,
+        "last_assignee_account_id": None,
     }

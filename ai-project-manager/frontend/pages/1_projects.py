@@ -90,10 +90,28 @@ try:
     if task_rows:
         df = pd.DataFrame(task_rows)
         df["jira"] = df["jira_issue_key"].apply(lambda k: f"{JIRA}/browse/{k}" if k else None)
-        cols = [c for c in ["title", "priority", "estimated_days", "epic", "jira"] if c in df.columns]
+        cols = [
+            c for c in [
+                "title", "last_jira_status", "last_assignee",
+                "priority", "estimated_days", "epic", "jira",
+            ]
+            if c in df.columns
+        ]
         st.dataframe(
-            df[cols], hide_index=True, use_container_width=True,
-            column_config={"jira": st.column_config.LinkColumn("Jira", display_text=r".*/browse/(.*)")},
+            df[cols],
+            hide_index=True,
+            use_container_width=True,
+            column_config={
+                "title": st.column_config.TextColumn("Task"),
+                "last_jira_status": st.column_config.TextColumn("Status"),
+                "last_assignee": st.column_config.TextColumn("Assignee"),
+                "priority": st.column_config.TextColumn("Priority"),
+                "estimated_days": st.column_config.NumberColumn("Estimated days"),
+                "epic": st.column_config.TextColumn("Epic"),
+                "jira": st.column_config.LinkColumn(
+                    "Jira", display_text=r".*/browse/(.*)"
+                ),
+            },
         )
     else:
         st.info("No saved tasks for this project.")
