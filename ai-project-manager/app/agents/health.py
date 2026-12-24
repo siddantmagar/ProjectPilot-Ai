@@ -21,8 +21,9 @@ def compute_health(progress_output, risk_output, risk_register=None) -> HealthSt
         if risk_count or progress_output.blocked_tasks > 0:
             reasons = []
             if risk_count:
+                risk_label = "risk" if risk_count == 1 else "risks"
                 reasons.append(
-                    f"{risk_count} risks identified, highest score {highest_score}"
+                    f"{risk_count} {risk_label} identified, highest score {highest_score}"
                 )
             if progress_output.blocked_tasks > 0:
                 reasons.append(f"{progress_output.blocked_tasks} blocked task(s)")
@@ -43,7 +44,9 @@ def compute_health(progress_output, risk_output, risk_register=None) -> HealthSt
     if risk_output.risks or progress_output.blocked_tasks > 0:
         reasons = []
         if risk_output.risks:
-            reasons.append("risks identified")
+            risk_count = len(risk_output.risks)
+            risk_label = "risk" if risk_count == 1 else "risks"
+            reasons.append(f"{risk_count} {risk_label} identified")
         if progress_output.blocked_tasks > 0:
             reasons.append(f"{progress_output.blocked_tasks} blocked task(s)")
         return HealthStatus(status="yellow", explanation="Yellow: " + " and ".join(reasons) + ".")

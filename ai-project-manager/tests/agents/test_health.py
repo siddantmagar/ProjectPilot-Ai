@@ -124,7 +124,7 @@ def test_risk_register_score_six_is_yellow() -> None:
     result = compute_health(progress, risks, register)
 
     assert result.status == "yellow"
-    assert "1 risks identified" in result.explanation
+    assert "1 risk identified" in result.explanation
     assert "highest score 6" in result.explanation
 
 

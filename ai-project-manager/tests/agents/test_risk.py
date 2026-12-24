@@ -85,13 +85,13 @@ def risk_tasks_and_statuses() -> tuple[list[Task], list[TaskStatusEntry]]:
     return tasks, statuses
 
 
-def mocked_response(task_title: str) -> SimpleNamespace:
-    """Create an Ollama-shaped response containing one high-severity risk."""
+def mocked_response(task_title: str, risk_level: str = "high") -> SimpleNamespace:
+    """Create an Ollama-shaped response containing one risk."""
     payload = {
         "risks": [
             {
                 "task_title": task_title,
-                "risk_level": "high",
+                "risk_level": risk_level,
                 "reason": "The task is blocked and overdue.",
                 "recommendation": "Escalate the blocker immediately.",
             }
@@ -153,3 +153,43 @@ def test_risk_no_llm_call_when_no_qualifying_tasks() -> None:
 
     assert result.risks == []
     mocked_chat.assert_not_called()
+
+
+def test_risk_severity_is_derived_from_score_not_llm() -> None:
+    """Protect against model-proposed severity overriding the deterministic risk score."""
+    task = Task(
+        title="Low priority blocked task",
+        description="A low-priority task is blocked.",
+        priority="low",
+        estimated_days=2,
+        epic="Operations",
+    )
+    status = TaskStatusEntry(task_title=task.title, status="blocked")
+
+    with patch(
+        "app.agents.risk.chat",
+        return_value=mocked_response(task.title),
+    ):
+        result = run_risk_agent([task], [status])
+
+    assert result.risks[0].risk_level == "low"
+
+
+def test_risk_severity_is_derived_from_deterministic_score() -> None:
+    """Protect against the LLM overriding the risk level implied by task/status score."""
+    task = Task(
+        title="Low priority blocked task",
+        description="A low-priority task is blocked.",
+        priority="low",
+        estimated_days=2,
+        epic="Operations",
+    )
+    status = TaskStatusEntry(task_title=task.title, status="blocked")
+
+    with patch(
+        "app.agents.risk.chat",
+        return_value=mocked_response(task.title, risk_level="high"),
+    ):
+        result = run_risk_agent([task], [status])
+
+    assert result.risks[0].risk_level == "low"

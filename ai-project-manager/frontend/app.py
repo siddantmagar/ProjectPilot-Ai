@@ -174,6 +174,69 @@ if st.session_state.pending_interrupt:
 			st.session_state.pending_interrupt = None
 			st.rerun()
 
+	with st.expander("Modify plan"):
+		import pandas as pd
+		from langgraph.types import Command
+		from pydantic import ValidationError
+
+		from app.models.task import Task
+
+		thread_id = st.session_state.thread_id
+		with st.form(f"modify_plan_{thread_id}"):
+			edited_plan = st.data_editor(
+				pd.DataFrame(payload["proposed_plan"]["tasks"]),
+				hide_index=True,
+				disabled=["epic"],
+				key=f"edited_tasks_{thread_id}",
+				column_config={
+					"title": st.column_config.TextColumn("Task", required=True),
+					"description": st.column_config.TextColumn("Description", required=True),
+					"priority": st.column_config.SelectboxColumn(
+						"Priority", options=["low", "medium", "high"], required=True
+					),
+					"estimated_days": st.column_config.NumberColumn(
+						"Estimated days", min_value=1, max_value=60, step=1, required=True
+					),
+					"epic": st.column_config.TextColumn("Epic"),
+				},
+			)
+			approve_edits = st.form_submit_button("Approve edited plan")
+
+		if approve_edits:
+			edited_tasks = []
+			titles = set()
+			for row in edited_plan.to_dict("records"):
+				try:
+					task = Task.model_validate(row)
+				except ValidationError:
+					st.error("Fill in every task field, with a valid priority and an estimate of 1–60 days.")
+					st.stop()
+				task.title = task.title.strip()
+				task.description = task.description.strip()
+				if not task.title or not task.description:
+					st.error("Each task needs a title and description.")
+					st.stop()
+				title_key = task.title.casefold()
+				if title_key in titles:
+					st.error(f"Use a unique title for each task. Duplicate: {task.title}")
+					st.stop()
+				titles.add(title_key)
+				edited_tasks.append(task.model_dump())
+
+			config = {"configurable": {"thread_id": thread_id}}
+			with st.spinner("Creating Jira issues from the edited plan..."):
+				try:
+					result = graph.invoke(
+						Command(resume={"action": "modify", "edited_tasks": edited_tasks}),
+						config=config,
+					)
+				except Exception as error:
+					st.error(f"Pipeline failed after approving the edited plan: {error}")
+					st.stop()
+			st.session_state.pending_interrupt = None
+			st.session_state.final_result = result
+			st.rerun()
+
 
 if st.session_state.rejection_message:
 	st.warning(f"Plan was rejected: {st.session_state.rejection_message}")

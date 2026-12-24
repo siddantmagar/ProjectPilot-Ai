@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from app.models.progress import TaskStatusEntry
 from app.models.risk import RiskFlag, RiskOutput
 from app.models.task import Task
+from app.agents.risk_score import score_risk, severity_band
 
 
 logger = logging.getLogger(__name__)
@@ -56,12 +57,12 @@ def run_risk_agent(
 	]
 	prompt = (
 		"The following tasks have already been identified as at-risk based on their "
-		"status. For each one, assign a risk_level (low/medium/high) based on relative "
-		"severity, write a one-sentence reason grounded in the status data given, and "
-		"a short recommendation.\n\n"
+		"status. For each one, write a one-sentence reason grounded in the status "
+		"data given and a short recommendation. The risk_level field is provisional; "
+		"the application calculates final severity deterministically.\n\n"
 		f"Tasks and current statuses:\n{json.dumps(task_details, indent=2)}\n\n"
-		"Assign risk_level based on relative severity; "
-		"a blocked high-priority task is worse than an overdue low-priority one. "
+		"Do not determine risk_level based on judgment; the application derives "
+		"severity from task priority and status. "
 		"Base each reason only on the status information given; do not invent additional "
 		"context like team member availability or external dependencies not mentioned. "
 		"Respond only with JSON matching the requested schema."
@@ -89,11 +90,14 @@ def run_risk_agent(
 			risk_output = RiskOutput.model_validate(parsed_output)
 
 			# An empty list is valid: a healthy project may have no genuine risks.
-			input_task_titles = {task.title for task in tasks}
+			qualifying_by_title = {
+				task.title: (task, status_entry)
+				for task, status_entry in qualifying_tasks
+			}
 			for risk in risk_output.risks:
-				if risk.task_title not in input_task_titles:
+				if risk.task_title not in qualifying_by_title:
 					raise ValueError(
-						f"unknown task_title in risk: {risk.task_title}"
+						f"unknown or non-qualifying task_title in risk: {risk.task_title}"
 					)
 		except (ValidationError, json.JSONDecodeError, ValueError) as error:
 			last_error = str(error)
@@ -109,6 +113,10 @@ def run_risk_agent(
 			continue
 
 		logger.info("Risk attempt %d succeeded validation", attempt)
+		for risk in risk_output.risks:
+			task, status_entry = qualifying_by_title[risk.task_title]
+			score = score_risk(task, status_entry)["score"]
+			risk.risk_level = severity_band(score)
 		return risk_output
 
 	# Preserve both response and error details for debugging failed runs.

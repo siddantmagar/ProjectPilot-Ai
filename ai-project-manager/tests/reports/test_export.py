@@ -57,6 +57,8 @@ def test_docx_contains_goal_task_and_unassigned() -> None:
     assert "Build the Project Pilot dashboard" in text
     assert "Build dashboard" in text
     assert "Unassigned" in text
+    assert "Generated: 2026-12-22 11:00 UTC" in text
+    assert "50.0%" in text
 
 
 def test_empty_risks_are_explicitly_reported() -> None:

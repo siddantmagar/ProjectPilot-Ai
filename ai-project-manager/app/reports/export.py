@@ -2,6 +2,7 @@
 
 from html import escape
 from io import BytesIO
+from datetime import datetime, timezone
 
 from docx import Document
 from docx.oxml import OxmlElement
@@ -28,6 +29,23 @@ def _cell_text(value: object, fallback: str = "") -> str:
     if value is None or value == "":
         return fallback
     return str(value)
+
+
+def _completion_text(value: object) -> str:
+    """Format completion as a one-decimal percentage."""
+    if value is None or value == "":
+        return ""
+    return f"{float(value):.1f}%"
+
+
+def _generated_at_text(value: object) -> str:
+    """Format an ISO timestamp in UTC to minute precision."""
+    if value is None or value == "":
+        return ""
+    parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
 def _format_docx_table(table, widths: tuple[float, ...]) -> None:
@@ -60,7 +78,7 @@ def build_docx(data: dict) -> bytes:
     project = data["project"]
     document.add_heading(_cell_text(project.get("goal"), "Project report"), level=0)
     document.add_paragraph(f"Deadline: {_cell_text(project.get('deadline'), 'Not specified')}")
-    document.add_paragraph(f"Generated: {_cell_text(data.get('generated_at'))}")
+    document.add_paragraph(f"Generated: {_generated_at_text(data.get('generated_at'))}")
 
     health = data["health"]
     document.add_heading("Health", level=1)
@@ -84,7 +102,11 @@ def build_docx(data: dict) -> bytes:
     ):
         cells = progress_table.add_row().cells
         cells[0].text = label
-        cells[1].text = _cell_text(progress.get(key))
+        cells[1].text = (
+            _completion_text(progress.get(key))
+            if key == "completion_percent"
+            else _cell_text(progress.get(key))
+        )
     _format_docx_table(progress_table, (3.0, 3.0))
 
     document.add_heading("Tasks", level=1)
@@ -220,7 +242,7 @@ def build_pdf(data: dict) -> bytes:
     story = [
         paragraph(project.get("goal", "Project report"), title_style),
         paragraph(f"Deadline: {_cell_text(project.get('deadline'), 'Not specified')}"),
-        paragraph(f"Generated: {_cell_text(data.get('generated_at'))}"),
+        paragraph(f"Generated: {_generated_at_text(data.get('generated_at'))}"),
         Spacer(1, 4),
         paragraph("Health", heading_style),
         paragraph(
@@ -235,7 +257,12 @@ def build_pdf(data: dict) -> bytes:
         make_table(
             ("Metric", "Value"),
             [
-                (label, progress.get(key, ""))
+                (
+                    label,
+                    _completion_text(progress.get(key))
+                    if key == "completion_percent"
+                    else progress.get(key, ""),
+                )
                 for label, key in (
                     ("Total", "total"),
                     ("Completed", "completed"),
