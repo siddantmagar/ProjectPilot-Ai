@@ -73,6 +73,26 @@ class TeamRepository:
 			)
 		return self._to_pydantic(row)
 
+
+	def update_profile(
+		self, jira_account_id: str, skills: dict[str, str], weekly_capacity_hours: int
+	) -> TeamMember:
+		"""Replace a member's skills and weekly capacity."""
+		row = self._session.query(TeamMemberORM).filter_by(
+			jira_account_id=jira_account_id
+		).first()
+		if row is None:
+			raise TeamMemberNotFoundError(
+				f"No team member with jira_account_id={jira_account_id}"
+			)
+		row.skills_json = json.dumps(skills)
+		row.weekly_capacity_hours = weekly_capacity_hours
+		self._session.commit()
+		self._session.refresh(row)
+		return self._to_pydantic(row)
+
+	
+
 	def list_all(self) -> list[TeamMember]:
 		"""Return all persisted team members as Pydantic models."""
 		rows = self._session.query(TeamMemberORM).all()
