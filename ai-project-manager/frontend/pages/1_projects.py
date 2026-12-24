@@ -7,6 +7,8 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..",
 import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
+from app.reports.export import build_docx, build_pdf
+from app.reports.service import generate_project_report
 
 from app.database.connection import SessionLocal
 from app.database.repositories import (
@@ -20,6 +22,11 @@ from app.graph.refresh import refresh_project
 load_dotenv()
 st.set_page_config(page_title="Projects - Project Pilot AI", layout="wide")
 st.title("Projects")
+
+if "report_bundle" not in st.session_state:
+    st.session_state["report_bundle"] = None
+if "report_error" not in st.session_state:
+    st.session_state["report_error"] = None
 
 BADGE = {"green": "🟢", "yellow": "🟡", "red": "🔴"}
 JIRA = os.getenv("JIRA_BASE_URL", "").rstrip("/")
@@ -50,7 +57,7 @@ try:
             "health": BADGE.get(s["health_status"], "") + " " + s["health_status"] if s else "no snapshot",
             "complete %": s["completion_percent"] if s else None,
         })
-    st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+    st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width="stretch")
 
     st.divider()
     labels = {p["id"]: f"#{p['id']} - {p['goal'][:60]}" for p in projects}
@@ -100,7 +107,7 @@ try:
         st.dataframe(
             df[cols],
             hide_index=True,
-            use_container_width=True,
+            use_container_width="stretch",
             column_config={
                 "title": st.column_config.TextColumn("Task"),
                 "last_jira_status": st.column_config.TextColumn("Status"),
@@ -122,8 +129,51 @@ try:
         rdf = pd.DataFrame(reg)
         rdf["severity"] = rdf["score"].apply(band)
         cols = [c for c in ["task_title", "probability", "impact", "score", "severity", "reason", "recommendation"] if c in rdf.columns]
-        st.dataframe(rdf[cols], hide_index=True, use_container_width=True)
+        st.dataframe(rdf[cols], hide_index=True, use_container_width="stretch")
     else:
         st.success("No risks in the register.")
+
+    st.subheader("Report")
+    if st.button("Generate report"):
+        with st.spinner("Refreshing from Jira and writing the report..."):
+            try:
+                report_data = generate_project_report(pid)
+                pdf_bytes = build_pdf(report_data)
+                docx_bytes = build_docx(report_data)
+                st.session_state["report_bundle"] = {
+                    "project_id": pid,
+                    "data": report_data,
+                    "pdf_bytes": pdf_bytes,
+                    "docx_bytes": docx_bytes,
+                }
+                st.session_state["report_error"] = None
+            except Exception as error:
+                st.session_state["report_error"] = f"Report failed: {error}"
+
+    if st.session_state.get("report_error"):
+        st.error(st.session_state["report_error"])
+        st.session_state["report_error"] = None
+
+    saved_report = st.session_state.get("report_bundle")
+    if saved_report and saved_report["project_id"] == pid:
+        data = saved_report["data"]
+        st.caption(f"Generated {data['generated_at'][:19]} UTC")
+        st.write(data["summary"])
+        for item in data["recommendations"]:
+            st.markdown(f"- {item}")
+
+        left, right = st.columns(2)
+        left.download_button(
+            "Download PDF",
+            saved_report["pdf_bytes"],
+            file_name=f"project_{pid}_report.pdf",
+            mime="application/pdf",
+        )
+        right.download_button(
+            "Download DOCX",
+            saved_report["docx_bytes"],
+            file_name=f"project_{pid}_report.docx",
+            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
 finally:
     session.close()

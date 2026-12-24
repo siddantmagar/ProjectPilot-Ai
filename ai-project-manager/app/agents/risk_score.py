@@ -16,3 +16,12 @@ def score_risk(task, status_entry) -> dict:
         "impact": impact,
         "score": probability * impact,
     }
+
+
+def severity_band(score: int) -> str:
+    """Return a display severity band for a numeric risk score."""
+    if score >= 9:
+        return "high"
+    if score >= 5:
+        return "medium"
+    return "low"

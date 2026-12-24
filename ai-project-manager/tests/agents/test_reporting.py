@@ -144,3 +144,16 @@ def test_reporting_raises_on_nonempty_risks_when_none_supplied() -> None:
     with patch("app.agents.reporting.chat", return_value=response):
         with pytest.raises(ReportValidationError, match="top_risks must be empty"):
             run_reporting_agent(planner, assignments, progress, risks)
+
+
+def test_reporting_prompt_includes_blocked_and_overdue_title_context() -> None:
+    """Protect against reporting prose inventing blocked/overdue states not in progress data."""
+    planner, assignments, progress, risks = sample_inputs()
+    response = mocked_response("The project has a tracked risk.", ["Deploy app: blocked"])
+
+    with patch("app.agents.reporting.chat", return_value=response) as mock_chat:
+        run_reporting_agent(planner, assignments, progress, risks)
+
+    prompt = mock_chat.call_args.kwargs["messages"][0]["content"]
+    assert "blocked_task_titles" in prompt
+    assert "overdue_task_titles" in prompt

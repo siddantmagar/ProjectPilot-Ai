@@ -4,6 +4,8 @@ from html import escape
 from io import BytesIO
 
 from docx import Document
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.shared import Inches
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_LEFT
@@ -28,12 +30,32 @@ def _cell_text(value: object, fallback: str = "") -> str:
     return str(value)
 
 
+def _format_docx_table(table, widths: tuple[float, ...]) -> None:
+    """Set readable column widths and repeat/keep table rows across pages."""
+    table.autofit = False
+    for row_index, row in enumerate(table.rows):
+        row_properties = row._tr.get_or_add_trPr()
+        no_split = OxmlElement("w:cantSplit")
+        row_properties.append(no_split)
+        if row_index == 0:
+            repeat_header = OxmlElement("w:tblHeader")
+            repeat_header.set(qn("w:val"), "true")
+            row_properties.append(repeat_header)
+        for column_index, cell in enumerate(row.cells):
+            cell.width = Inches(widths[column_index])
+            if row_index == 0:
+                for paragraph in cell.paragraphs:
+                    paragraph.paragraph_format.keep_with_next = True
+
+
 def build_docx(data: dict) -> bytes:
     """Render report data into a DOCX document and return its bytes."""
     document = Document()
     section = document.sections[0]
     section.top_margin = Inches(0.65)
     section.bottom_margin = Inches(0.65)
+    section.left_margin = Inches(0.6)
+    section.right_margin = Inches(0.6)
 
     project = data["project"]
     document.add_heading(_cell_text(project.get("goal"), "Project report"), level=0)
@@ -63,6 +85,7 @@ def build_docx(data: dict) -> bytes:
         cells = progress_table.add_row().cells
         cells[0].text = label
         cells[1].text = _cell_text(progress.get(key))
+    _format_docx_table(progress_table, (3.0, 3.0))
 
     document.add_heading("Tasks", level=1)
     tasks_table = document.add_table(rows=1, cols=5)
@@ -81,8 +104,10 @@ def build_docx(data: dict) -> bytes:
         )
         for cell, value in zip(cells, values):
             cell.text = _cell_text(value)
+    _format_docx_table(tasks_table, (2.1, 0.7, 1.35, 0.75, 1.3))
 
-    document.add_heading("Risk register", level=1)
+    risk_heading = document.add_heading("Risk register", level=1)
+    risk_heading.paragraph_format.keep_with_next = True
     risks = data.get("risks", [])
     if not risks:
         document.add_paragraph("No risks identified.")
@@ -103,6 +128,7 @@ def build_docx(data: dict) -> bytes:
             )
             for cell, value in zip(cells, values):
                 cell.text = _cell_text(value)
+        _format_docx_table(risk_table, (1.2, 0.5, 0.8, 1.8, 1.9))
 
     document.add_heading("Summary", level=1)
     document.add_paragraph(_cell_text(data.get("summary")))
@@ -132,23 +158,48 @@ def build_pdf(data: dict) -> bytes:
         "ReportBody",
         parent=styles["BodyText"],
         fontName="Helvetica",
-        fontSize=8,
-        leading=10,
+        fontSize=7.5,
+        leading=9,
         alignment=TA_LEFT,
         splitLongWords=1,
     )
-    heading_style = styles["Heading2"]
-    title_style = styles["Title"]
+    header_style = ParagraphStyle(
+        "ReportTableHeader",
+        parent=body_style,
+        fontName="Helvetica-Bold",
+        textColor=colors.white,
+    )
+    heading_style = ParagraphStyle(
+        "CompactHeading",
+        parent=styles["Heading2"],
+        spaceBefore=5,
+        spaceAfter=2,
+        keepWithNext=True,
+    )
+    title_style = ParagraphStyle(
+        "CompactTitle",
+        parent=styles["Title"],
+        fontSize=17,
+        leading=20,
+        spaceAfter=4,
+    )
 
     def paragraph(value: object, style=body_style) -> Paragraph:
         return Paragraph(escape(_cell_text(value)), style)
 
-    def make_table(headers: tuple[str, ...], rows: list[tuple]) -> Table:
-        table_data = [[paragraph(header, body_style) for header in headers]]
+    def make_table(
+        headers: tuple[str, ...], rows: list[tuple], col_widths: tuple[float, ...]
+    ) -> Table:
+        table_data = [[paragraph(header, header_style) for header in headers]]
         table_data.extend(
             [paragraph(value, body_style) for value in row] for row in rows
         )
-        table = Table(table_data, repeatRows=1, hAlign="LEFT")
+        table = Table(
+            table_data,
+            colWidths=col_widths,
+            repeatRows=1,
+            hAlign="LEFT",
+        )
         table.setStyle(
             TableStyle(
                 [
@@ -156,10 +207,10 @@ def build_pdf(data: dict) -> bytes:
                     ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
                     ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#9aa7b2")),
                     ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 5),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-                    ("TOPPADDING", (0, 0), (-1, -1), 4),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 3),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+                    ("TOPPADDING", (0, 0), (-1, -1), 3),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
                 ]
             )
         )
@@ -170,7 +221,7 @@ def build_pdf(data: dict) -> bytes:
         paragraph(project.get("goal", "Project report"), title_style),
         paragraph(f"Deadline: {_cell_text(project.get('deadline'), 'Not specified')}"),
         paragraph(f"Generated: {_cell_text(data.get('generated_at'))}"),
-        Spacer(1, 8),
+        Spacer(1, 4),
         paragraph("Health", heading_style),
         paragraph(
             f"{_cell_text(data['health'].get('status'))}: "
@@ -194,10 +245,11 @@ def build_pdf(data: dict) -> bytes:
                     ("Completion", "completion_percent"),
                 )
             ],
+            (120, 420),
         )
     )
 
-    story.extend([Spacer(1, 6), paragraph("Tasks", heading_style)])
+    story.extend([Spacer(1, 3), paragraph("Tasks", heading_style)])
     tasks = data.get("tasks", [])
     story.append(
         make_table(
@@ -212,10 +264,11 @@ def build_pdf(data: dict) -> bytes:
                 )
                 for task in tasks
             ],
+            (135, 70, 100, 75, 160),
         )
     )
 
-    story.extend([Spacer(1, 6), paragraph("Risk register", heading_style)])
+    story.extend([Spacer(1, 3), paragraph("Risk register", heading_style)])
     risks = data.get("risks", [])
     if not risks:
         story.append(paragraph("No risks identified."))
@@ -233,15 +286,16 @@ def build_pdf(data: dict) -> bytes:
                     )
                     for risk in risks
                 ],
+                (80, 38, 55, 175, 192),
             )
         )
 
     story.extend(
         [
-            Spacer(1, 6),
+            Spacer(1, 3),
             paragraph("Summary", heading_style),
             paragraph(data.get("summary", "")),
-            Spacer(1, 6),
+            Spacer(1, 3),
             paragraph("Recommendations", heading_style),
         ]
     )
